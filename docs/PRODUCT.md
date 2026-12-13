@@ -39,6 +39,11 @@ everyone keeps a running balance; **Settle up** lists the payments that clear it
 
 - **Group link** `/g/<token>`: join once with a name (no account). Members are recognised on every
   group bill, by account or a per-group guest cookie.
+- **People who haven't joined yet**: add them by name when creating the group or from Members. They can
+  be put on bills, set as **Paid by**, and send or receive payments like anyone else. When they open the
+  group (or a group bill) link they pick "I'm Sam" from the people not yet joined, and inherit every
+  bill, payment and balance. Joining by typing a name that matches exactly one not-yet-joined person
+  takes that spot instead of creating a duplicate.
 - **Anyone in the group** can add bills (itemized or a quick "Uber $30, split evenly" expense), edit
   group bills, set **Paid by**, and record payments (partial amounts OK, with undo).
 - **Balances**: each group bill's per-person totals (the same split engine as standalone bills) are

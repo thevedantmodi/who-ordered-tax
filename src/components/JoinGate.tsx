@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import type { BillDTO } from "@/lib/bills";
-import { claimPlaceholder, joinBill } from "@/app/actions";
+import { claimBillMember, claimPlaceholder, joinBill } from "@/app/actions";
 import { formatMoney } from "@/lib/money";
 import { Avatar } from "@/components/Avatar";
 import { callAction } from "@/lib/use-action";
@@ -12,7 +12,15 @@ type Bill = NonNullable<BillDTO>;
 export function JoinGate({ bill, defaultName }: { bill: Bill; defaultName?: string }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const placeholders = bill.participants.filter((p) => p.isPlaceholder);
+  // People nobody has joined as yet: on this bill, or (group bills) elsewhere in the group.
+  const placeholders = [
+    ...bill.participants
+      .filter((p) => p.isPlaceholder)
+      .map((p) => ({ key: p.id, displayName: p.displayName, color: p.color, claim: () => claimPlaceholder(bill.shareToken, p.id) })),
+    ...(bill.group?.others ?? [])
+      .filter((m) => m.isPlaceholder)
+      .map((m) => ({ key: m.id, displayName: m.displayName, color: m.color, claim: () => claimBillMember(bill.shareToken, m.id) })),
+  ];
   const payer = bill.participants.find((p) => p.isPayer);
 
   const run = (fn: () => Promise<unknown>) => {
@@ -44,9 +52,9 @@ export function JoinGate({ bill, defaultName }: { bill: Bill; defaultName?: stri
           <div className="grid gap-2">
             {placeholders.map((p) => (
               <button
-                key={p.id}
+                key={p.key}
                 disabled={pending}
-                onClick={() => run(() => claimPlaceholder(bill.shareToken, p.id))}
+                onClick={() => run(p.claim)}
                 className="btn btn-secondary justify-start"
               >
                 <Avatar name={p.displayName} color={p.color} size="sm" />

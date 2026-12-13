@@ -145,7 +145,13 @@ function toDTO(bill: RawBill, viewer: Awaited<ReturnType<typeof resolveViewer>>)
           /** Group members not on this bill yet (for adding people). */
           others: groupMembers
             .filter((m) => !bill.participants.some((p) => p.memberId === m.id))
-            .map((m) => ({ id: m.id, displayName: m.displayName, color: memberIndex.get(m.id)! })),
+            .map((m) => ({
+              id: m.id,
+              displayName: m.displayName,
+              color: memberIndex.get(m.id)!,
+              /** Nobody has joined as this person yet, so a newcomer can say "that's me". */
+              isPlaceholder: !m.userId && !m.guestSecret,
+            })),
         }
       : null,
     items: bill.items.map((i) => ({

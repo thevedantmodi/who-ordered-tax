@@ -74,7 +74,10 @@ export function GroupJoinGate({ group }: { group: Group }) {
                 className="btn btn-secondary justify-start"
               >
                 <Avatar name={m.displayName} color={m.color} size="sm" />
-                I&apos;m {m.displayName}
+                <span className="flex-1 text-left">I&apos;m {m.displayName}</span>
+                {m.balanceCents !== 0 && (
+                  <span className="money text-xs font-normal text-muted">{balanceText(m.balanceCents, false)}</span>
+                )}
               </button>
             ))}
           </div>
@@ -89,7 +92,7 @@ export function GroupJoinGate({ group }: { group: Group }) {
         className="space-y-3"
       >
         <label className="block">
-          <span className="label">{placeholders.length ? "Or join with your name" : "Your name"}</span>
+          <span className="label">{placeholders.length ? "Not on the list? Join with your name" : "Your name"}</span>
           <input name="name" required maxLength={60} placeholder="Your name" className="input" />
         </label>
         <button disabled={pending} className="btn btn-primary w-full">
@@ -276,7 +279,11 @@ function MemberSelect({ group, value, onChange }: { group: Group; value: string;
     <select value={value} onChange={(e) => onChange(e.target.value)} className="input">
       {group.members.map((m) => (
         <option key={m.id} value={m.id}>
-          {m.id === group.viewer.memberId ? `${m.displayName} (you)` : m.displayName}
+          {m.id === group.viewer.memberId
+            ? `${m.displayName} (you)`
+            : m.isPlaceholder
+              ? `${m.displayName} (not joined yet)`
+              : m.displayName}
         </option>
       ))}
     </select>
@@ -388,6 +395,7 @@ function QuickExpenseForm({ group }: { group: Group }) {
 
 function ItemizedBillForm({ group }: { group: Group }) {
   const { pending, error, run } = useAction();
+  const [paidBy, setPaidBy] = useState(group.viewer.memberId ?? "");
   return (
     <form
       onSubmit={(e) => {
@@ -398,8 +406,8 @@ function ItemizedBillForm({ group }: { group: Group }) {
       className="space-y-3"
     >
       <p className="text-sm text-muted">
-        A full receipt with items, tax and tip. Everyone in the group is added, and you&apos;re set as the payer (you can
-        change that).
+        A full receipt with items, tax and tip. Everyone in the group is added, including people who haven&apos;t joined
+        yet.
       </p>
       <label className="block">
         <span className="label">Name</span>
@@ -408,6 +416,11 @@ function ItemizedBillForm({ group }: { group: Group }) {
       <label className="block">
         <span className="label">Restaurant or store (optional)</span>
         <input name="merchant" maxLength={80} placeholder="Joe's Diner" className="input" />
+      </label>
+      <label className="block">
+        <span className="label">Paid by</span>
+        <input type="hidden" name="paidBy" value={paidBy} />
+        <MemberSelect group={group} value={paidBy} onChange={setPaidBy} />
       </label>
       <button disabled={pending} className="btn btn-primary w-full">
         {pending ? "Creating…" : "Create bill"}
@@ -486,7 +499,10 @@ export function GroupMembers({ group }: { group: Group }) {
     <section className="card space-y-4">
       <div>
         <h2 className="section-title">Members</h2>
-        <p className="text-sm text-muted">Anyone in the group can add bills and record payments.</p>
+        <p className="text-sm text-muted">
+          Anyone in the group can add bills and record payments. Add people who haven&apos;t joined yet to put them on
+          bills now; when they open the invite link, they pick their name and everything is already theirs.
+        </p>
       </div>
       <ul className="divide-y divide-line">
         {group.members.map((m) => {

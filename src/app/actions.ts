@@ -307,6 +307,12 @@ export async function joinBill(shareToken: string, formData: FormData) {
       let member = viewer.memberId ? bill.group.members.find((m) => m.id === viewer.memberId) : undefined;
       if (!member) {
         const displayName = name.parse(formData.get("name"));
+        const existing = placeholderNamed(bill.group.members, displayName);
+        if (existing) {
+          await joinBillAsMember(bill, existing.id, viewer.userId, emoji);
+          touch(bill);
+          return;
+        }
         const secret = viewer.userId ? null : newSecret();
         member = await db.groupMember.create({
           data: { groupId: bill.group.id, displayName, userId: viewer.userId, guestSecret: secret },
@@ -333,6 +339,41 @@ export async function joinBill(shareToken: string, formData: FormData) {
   });
 }
 
+/**
+ * On a group bill: become a group member nobody has claimed yet, and be on this bill as them (they may
+ * already be on it, e.g. added to an expense before they joined).
+ */
+async function joinBillAsMember(
+  bill: Awaited<ReturnType<typeof loadBillForAction>>["bill"],
+  memberId: string,
+  userId: string | null,
+  emoji?: string,
+) {
+  if (!bill.group) throw new UserError("This bill isn't in a group");
+  if (!bill.group.members.some((m) => m.id === memberId)) throw new UserError("Not in this group");
+  await claimMember(bill.group.id, memberId, userId);
+  const member = bill.group.members.find((m) => m.id === memberId)!;
+  const onBill = bill.participants.find((p) => p.memberId === memberId);
+  if (onBill) {
+    if (userId && !onBill.userId) await db.participant.update({ where: { id: onBill.id }, data: { userId } });
+    return;
+  }
+  if (bill.status !== "OPEN") throw new UserError("This bill is locked");
+  await db.participant.create({
+    data: { billId: bill.id, memberId, userId, displayName: member.displayName, emoji: emoji ?? randomEmoji() },
+  });
+}
+
+/** Group bills: "That's me!" for a group member who hasn't joined yet, whether or not they're on this bill. */
+export async function claimBillMember(shareToken: string, memberId: string) {
+  return guard(async () => {
+    const { bill, viewer } = await loadBillForAction({ shareToken });
+    if (viewer.meId || viewer.memberId) return;
+    await joinBillAsMember(bill, memberId, viewer.userId);
+    touch(bill);
+  });
+}
+
 /** "That's me!" — take over a placeholder the payer added. */
 export async function claimPlaceholder(shareToken: string, participantId: string) {
   return guard(async () => {
@@ -340,7 +381,7 @@ export async function claimPlaceholder(shareToken: string, participantId: string
     if (viewer.meId) return;
     const p = bill.participants.find((x) => x.id === participantId);
     if (p?.memberId && bill.group) {
-      await claimMember(bill.group.id, p.memberId, viewer.userId);
+      await joinBillAsMember(bill, p.memberId, viewer.userId);
       touch(bill);
       return;
     }
@@ -458,6 +499,30 @@ async function displayNameFor(userId: string) {
   return me.name ?? me.email?.split("@")[0] ?? "Me";
 }
 
+/** "Sam, Alex\nJo" → ["Sam", "Alex", "Jo"]: trimmed, de-duplicated, invalid names dropped. */
+function parseNameList(raw: FormDataEntryValue | null) {
+  if (typeof raw !== "string") return [];
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const part of raw.split(/[,\n]/)) {
+    const parsed = name.safeParse(part);
+    if (!parsed.success || seen.has(parsed.data.toLowerCase())) continue;
+    seen.add(parsed.data.toLowerCase());
+    names.push(parsed.data);
+  }
+  return names.slice(0, 50);
+}
+
+/** A placeholder (nobody has claimed it) whose name matches, so joining as "Sam" becomes the Sam already there. */
+function placeholderNamed(
+  members: { id: string; userId: string | null; guestSecret: string | null; displayName: string }[],
+  displayName: string,
+) {
+  const key = displayName.trim().toLowerCase();
+  const matches = members.filter((m) => !m.userId && !m.guestSecret && m.displayName.trim().toLowerCase() === key);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export async function createGroup(formData: FormData) {
   const user = await requireUser();
   const groupName = name.safeParse(formData.get("name"));
@@ -467,7 +532,13 @@ export async function createGroup(formData: FormData) {
       name: groupName.data,
       shareToken: shareId(),
       createdById: user.id,
-      members: { create: { userId: user.id, displayName: await displayNameFor(user.id) } },
+      members: {
+        create: [
+          { userId: user.id, displayName: await displayNameFor(user.id) },
+          // People who haven't joined yet: they can be put on bills now and pick their name when they join.
+          ...parseNameList(formData.get("members")).map((displayName) => ({ displayName })),
+        ],
+      },
     },
   });
   redirect(`/g/${group.shareToken}`);
@@ -478,9 +549,14 @@ export async function joinGroup(groupToken: string, formData: FormData) {
     const { group, userId, member } = await loadGroupForAction({ shareToken: groupToken });
     if (member) return;
     const displayName = name.parse(formData.get("name"));
-    const secret = userId ? null : newSecret();
-    await db.groupMember.create({ data: { groupId: group.id, displayName, userId, guestSecret: secret } });
-    if (secret) await setGroupCookie(group.id, secret);
+    const existing = placeholderNamed(group.members, displayName);
+    if (existing) {
+      await claimMember(group.id, existing.id, userId);
+    } else {
+      const secret = userId ? null : newSecret();
+      await db.groupMember.create({ data: { groupId: group.id, displayName, userId, guestSecret: secret } });
+      if (secret) await setGroupCookie(group.id, secret);
+    }
     touchGroup(group);
   });
 }
@@ -510,12 +586,15 @@ export async function setSimplifyDebts(groupToken: string, simplify: boolean) {
   });
 }
 
-/** An itemized bill in the group: everyone in the group is on it, and whoever adds it paid. */
+/** An itemized bill in the group: everyone in the group is on it, paid by whoever is picked (default: you). */
 export async function createGroupBill(groupToken: string, formData: FormData) {
   return guard(async () => {
     const { group, userId, member } = await requireMember(groupToken);
     const title = name.parse(formData.get("title"));
     const merchant = z.string().trim().max(80).optional().parse(formData.get("merchant") || undefined);
+    const paidByRaw = formData.get("paidBy");
+    const paidBy = typeof paidByRaw === "string" && paidByRaw ? paidByRaw : member.id;
+    if (!group.members.some((m) => m.id === paidBy)) throw new UserError("Not in this group");
     const bill = await db.bill.create({
       data: {
         ownerId: userId,
@@ -528,7 +607,7 @@ export async function createGroupBill(groupToken: string, formData: FormData) {
             memberId: m.id,
             userId: m.userId,
             displayName: m.displayName,
-            isPayer: m.id === member.id,
+            isPayer: m.id === paidBy,
           })),
         },
       },
