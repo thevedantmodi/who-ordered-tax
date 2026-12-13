@@ -22,6 +22,13 @@ export default async function NewGroup({ searchParams }: PageProps<"/groups/new"
         <input name="name" required maxLength={60} placeholder="Cabin weekend" className="input" autoFocus />
         {error === "name" && <span className="mt-1 block text-sm text-danger">Please give the group a name.</span>}
       </label>
+      <label className="block">
+        <span className="label">Who else is in it? (optional)</span>
+        <textarea name="members" rows={3} placeholder={"Sam\nAlex\nJo"} className="input" />
+        <span className="mt-1 block text-xs text-muted">
+          One name per line. You can add them to bills right away; when they open the invite link, they pick their name.
+        </span>
+      </label>
       <button className="btn btn-primary w-full">Create group</button>
     </form>
   );
